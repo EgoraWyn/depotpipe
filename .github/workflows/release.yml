@@ -1,0 +1,57 @@
+# Push a tag such as v0.1.0 to build every download into a draft release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        # The oldest Ubuntu available, so the AppImage also runs on older systems.
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # The updater compares these, so a mismatch would offer the same update forever.
+      - name: Check that the tag matches the version in Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libwayland-dev
+          cargo build --release --locked
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          mkdir dist && packaging/linux/package.sh appimagetool dist/DepotPipe-linux-x86_64.AppImage
+      - if: runner.os == 'Windows'
+        run: |
+          cargo build --release --locked
+          mkdir dist && cp target/release/depotpipe.exe DepotPipe.exe
+          7z a dist/DepotPipe-windows-x86_64.zip DepotPipe.exe LICENSE README.md
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir dist && packaging/macos/package.sh "${GITHUB_REF_NAME#v}" dist/DepotPipe-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

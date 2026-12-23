@@ -1,0 +1,774 @@
+import { ScrollView } from "std-widgets.slint";
+
+export struct GameItem { name: string, app-id: string }
+export struct DepotItem { name: string, id: string, path: string, exclusions: string }
+export struct LogItem { text: string, level: int }
+
+global Theme {
+    out property <color> window: #16181c;
+    out property <color> panel: #24272e;
+    out property <color> field: #101216;
+    out property <color> line: #3d424d;
+    out property <color> hover: #353a44;
+    out property <color> text: #eef0f3;
+    out property <color> muted: #a3a9b4;
+    out property <color> accent: #ff9a2a;
+    out property <color> on-accent: #2a1200;
+    // Plain and dark behind white text, so labels stay easy to read.
+    out property <brush> gloss: @linear-gradient(180deg, #363b45 0%, #262a31 100%);
+    out property <brush> gloss-hover: @linear-gradient(180deg, #474d5a 0%, #353a44 100%);
+    // Early 2000s Flash portal gloss: two tones that meet in a hard line.
+    out property <brush> gloss-accent: @linear-gradient(180deg, #ffc06a 0%, #ff9a2a 49%, #e87a08 50%, #f08a14 100%);
+    out property <brush> gloss-accent-hover: @linear-gradient(180deg, #ffd08c 0%, #ffab4a 49%, #f48a1c 50%, #ff9d30 100%);
+    out property <brush> strip: @linear-gradient(180deg, #474c58 0%, #30343c 100%);
+    out property <color> good: #63c58a;
+    out property <color> bad: #ff7b72;
+    out property <color> warn: #f2cc4d;
+    // Matches the Level enum: info, good, bad, warn, ask.
+    public pure function level-color(level: int, info: color) -> color {
+        return level == 1 || level == 4 ? good : (level == 2 ? bad : (level == 3 ? warn : info));
+    }
+}
+
+// The info box that is currently open. Drawn once, on top of everything.
+global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+}
+
+component Info inherits Rectangle {
+    in property <string> text;
+    in property <string> about;
+    private property <bool> open: touch.has-hover || focus.has-focus;
+    width: 18px;
+    height: 18px;
+    accessible-role: button;
+    accessible-label: "About " + root.about;
+    accessible-description: root.text;
+    changed open => {
+        if (open) {
+            Tip.x = root.absolute-position.x;
+            Tip.y = root.absolute-position.y;
+            Tip.text = root.text;
+        } else if (Tip.text == root.text) {
+            Tip.text = "";
+        }
+    }
+    Rectangle {
+        width: 15px;
+        height: 15px;
+        border-radius: 7.5px;
+        border-width: 1px;
+        border-color: root.open ? Theme.text : Theme.muted;
+        Text { text: "i"; font-size: 10px; font-weight: 600; color: root.open ? Theme.text : Theme.muted; }
+    }
+    focus := FocusScope { focus-on-click: false; }
+    touch := TouchArea { mouse-cursor: help; }
+}
+
+component Icon inherits Image {
+    width: 16px;
+    height: 16px;
+    colorize: Theme.text;
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary;
+    // No outline, for actions that should not compete for attention.
+    in property <bool> quiet;
+    in property <bool> enabled: true;
+    in property <string> hint: text;
+    callback clicked();
+    private property <color> ink: primary ? Theme.on-accent : #ffffff;
+
+    height: 34px;
+    min-width: layout.min-width;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: focus.has-focus ? 2px : (quiet ? 0px : 1px);
+    border-color: focus.has-focus ? Theme.text : #000000;
+    background: primary ? (touch.has-hover ? Theme.gloss-accent-hover : Theme.gloss-accent)
+        : quiet ? (touch.has-hover ? Theme.hover : transparent)
+        : (touch.has-hover ? Theme.gloss-hover : Theme.gloss);
+    opacity: enabled ? 1 : 0.4;
+
+    accessible-role: button;
+    accessible-label: root.hint;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+
+    // The light edge along the top of a glossy button.
+    if !root.quiet: Rectangle {
+        x: 3px;
+        y: 1px;
+        width: parent.width - 6px;
+        height: 1px;
+        background: root.primary ? #ffffff80 : #ffffff30;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    layout := HorizontalLayout {
+        padding-left: root.text == "" ? 9px : 12px;
+        padding-right: self.padding-left;
+        spacing: 8px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon { source: root.icon; colorize: root.ink; }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.ink;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> info;
+    in property <string> placeholder;
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    callback accepted();
+    public function grab() { input.focus(); }
+
+    spacing: 4px;
+    // Equal widths no matter how long the label is, so rows line up.
+    min-width: 120px;
+    preferred-width: 120px;
+    horizontal-stretch: 1;
+    alignment: start;
+    if root.label != "": HorizontalLayout {
+        height: 18px;
+        spacing: 4px;
+        alignment: start;
+        Text { text: root.label; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        if root.info != "": Info { text: root.info; about: root.label; }
+    }
+    Rectangle {
+        height: 34px;
+        background: Theme.field;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.line;
+        clip: true;
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            visible: input.text == "";
+            text: root.placeholder;
+            color: Theme.muted;
+            opacity: 0.75;
+            overflow: elide;
+        }
+        input := TextInput {
+            x: 10px;
+            width: parent.width - 20px;
+            height: 100%;
+            color: Theme.text;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.secret ? InputType.password : InputType.text;
+            accessible-role: text-input;
+            accessible-label: root.label == "" ? root.placeholder : root.label;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+// Minimise, maximise and close, because the system title bar is turned off.
+component WindowBtn inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <color> hover: Theme.hover;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    background: touch.has-hover ? root.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Icon { source: root.icon; }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Check inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    height: 26px;
+    min-width: row.min-width;
+    horizontal-stretch: 0;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.flip(); }
+    function flip() { root.checked = !root.checked; root.toggled(root.checked); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " ") { root.flip(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.flip(); } }
+    row := HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: focus.has-focus ? Theme.text : (touch.has-hover ? Theme.muted : Theme.line);
+                background: Theme.field;
+                if root.checked: Rectangle { width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
+            }
+        }
+        Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    height: 34px;
+    min-width: label.min-width + 28px;
+    horizontal-stretch: 0;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text { text: root.text; color: root.active || touch.has-hover ? Theme.text : Theme.muted; font-weight: 500; }
+    if root.active: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component AppWindow inherits Window {
+    title: "DepotPipe";
+    no-frame: true;
+    resize-border-width: 6px;
+    icon: @image-url("icons/logo.svg");
+    background: Theme.window;
+    default-font-size: 14px;
+    preferred-width: 1080px;
+    preferred-height: 780px;
+    min-width: 860px;
+    min-height: 600px;
+
+    in property <string> version;
+    in-out property <int> tab: 0;
+
+    in property <[GameItem]> games;
+    in-out property <int> current: -1;
+    in-out property <string> game-name;
+    in-out property <string> app-id;
+    in-out property <string> description;
+    in-out property <string> branch;
+    in property <[DepotItem]> depots;
+
+    in-out property <string> username;
+    in property <string> steamcmd-path;
+    in property <bool> steamcmd-ready;
+    in property <bool> steamcmd-custom;
+    // DepotPipe's own copy exists, even if the user picked another one.
+    in property <bool> steamcmd-removable;
+    in property <string> requirement;
+
+    in property <[LogItem]> log;
+    in property <string> log-text;
+    in property <bool> busy;
+    in property <string> status;
+    in property <int> status-level;
+    in property <string> prompt;
+    in property <bool> prompt-secret;
+    in property <string> build-link;
+
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+    callback open-link(string);
+    callback select-game(int);
+    callback new-game();
+    callback import-game();
+    callback delete-game();
+    callback game-edited();
+    callback add-depot();
+    callback remove-depot(int);
+    callback browse-depot(int);
+    callback depot-edited(int, string, string, string, string);
+    callback upload(bool);
+    callback cancel();
+    callback answer(string);
+    callback install();
+    callback update-steamcmd();
+    callback pick-steamcmd();
+    callback use-managed();
+    callback remove-steamcmd();
+    callback toggle-menu-entry();
+    callback check-update();
+    callback install-update();
+    callback set-auto-update(bool);
+    in-out property <bool> auto-update;
+    // Empty unless a newer version exists.
+    in property <string> update-version;
+    in property <bool> menu-supported;
+    in property <bool> menu-entry;
+
+    public function scroll-log() {
+        log-view.content-y = log-end;
+    }
+    public pure function log-at-end() -> bool {
+        return log-view.content-y <= log-end + 2 * log-row;
+    }
+    private property <length> log-row: 19px;
+    private property <length> log-end: min(0px, log-view.visible-height - log-view.content-height);
+    in property <int> log-columns;
+    private property <bool> confirm-delete;
+    private property <bool> confirm-remove;
+    // The user's choice, kept when a new upload starts.
+    private property <bool> log-hidden;
+    private property <bool> log-open: root.log.length > 0 && !root.log-hidden;
+    changed prompt => { if (prompt != "") { answer-field.text = ""; answer-field.grab(); } }
+    changed current => { confirm-delete = false; Tip.text = ""; }
+    changed tab => { confirm-remove = false; Tip.text = ""; }
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            background: Theme.strip;
+            height: 76px;
+            // Behind everything else in the header, so buttons and tabs still work.
+            WindowMoveArea {
+                TouchArea { double-clicked => { root.toggle-maximize(); } }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    // Spins like the name on the right, and is just as useful.
+                    logo-box := Rectangle {
+                        private property <int> spins;
+                        private property <angle> turn: self.spins * 360deg;
+                        animate turn { duration: 900ms; easing: ease-out-quad; }
+                        width: 36px;
+                        height: 36px;
+                        Image {
+                            source: @image-url("icons/logo.svg");
+                            width: 100%;
+                            height: 100%;
+                            transform-scale-x: cos(logo-box.turn);
+                        }
+                        TouchArea { mouse-cursor: pointer; clicked => { logo-box.spins += 1; } }
+                    }
+                }
+                title := Text {
+                    text: "DepotPipe";
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: title-touch.has-hover ? Theme.accent : Theme.text;
+                    vertical-alignment: center;
+                    accessible-role: button;
+                    accessible-label: "DepotPipe on GitHub";
+                    accessible-action-default => { root.open-link("repo"); }
+                    title-touch := TouchArea { mouse-cursor: pointer; clicked => { root.open-link("repo"); } }
+                }
+                Rectangle { width: 12px; }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        Tab { text: "Games"; active: root.tab == 0; clicked => { root.tab = 0; } }
+                        Tab { text: "Settings"; active: root.tab == 1; clicked => { root.tab = 1; } }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.update-version != "": VerticalLayout {
+                    alignment: center;
+                    Btn { height: 30px; text: "Update to " + root.update-version; enabled: !root.busy; clicked => { root.install-update(); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Text { text: "Slopped by"; font-size: 13px; color: Theme.muted; }
+                        // Serves no purpose. Every click adds another full turn.
+                        name-box := Rectangle {
+                            private property <int> spins;
+                            private property <angle> turn: self.spins * 360deg;
+                            animate turn { duration: 900ms; easing: ease-out-quad; }
+                            width: name.preferred-width;
+                            name := Text {
+                                text: "Egora";
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: spin.has-hover ? Theme.text : Theme.accent;
+                                // A turn around the vertical axis: narrow, mirrored, wide again.
+                                transform-scale-x: cos(name-box.turn);
+                            }
+                            // Outside the text, so it stays clickable while the text is thin.
+                            spin := TouchArea { mouse-cursor: pointer; clicked => { name-box.spins += 1; } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Btn { height: 30px; text: "My Game"; clicked => { root.open-link("game"); } }
+                        Btn { height: 30px; text: "GitHub"; clicked => { root.open-link("github"); } }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        WindowBtn { label: "Minimize"; icon: @image-url("icons/minimize.svg"); clicked => { root.minimize(); } }
+                        WindowBtn { label: "Maximize"; icon: @image-url("icons/maximize.svg"); clicked => { root.toggle-maximize(); } }
+                        WindowBtn { label: "Close"; icon: @image-url("icons/close.svg"); hover: #c4392f; clicked => { root.close-window(); } }
+                    }
+                }
+            }
+            Rectangle { y: parent.height - self.height; height: 2px; background: Theme.accent; }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // Game list
+            if root.tab == 0: Rectangle {
+                width: 230px;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 4px;
+                            for game[i] in root.games: Rectangle {
+                                height: 50px;
+                                border-radius: 4px;
+                                border-width: i == root.current ? 1px : 0px;
+                                border-color: Theme.accent;
+                                background: i == root.current || pick.has-hover ? Theme.panel : transparent;
+                                accessible-role: button;
+                                accessible-label: game.name;
+                                accessible-action-default => { root.select-game(i); }
+                                VerticalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    alignment: center;
+                                    Text { text: game.name == "" ? "Unnamed game" : game.name; color: Theme.text; font-weight: 600; overflow: elide; }
+                                    Text { text: game.app-id == "" ? "No App ID yet" : game.app-id; color: Theme.muted; font-size: 12px; overflow: elide; }
+                                }
+                                pick := TouchArea { mouse-cursor: pointer; clicked => { root.select-game(i); } }
+                            }
+                        }
+                    }
+                    Btn { text: "New game"; clicked => { root.new-game(); } }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Btn { horizontal-stretch: 1; text: "Import build script"; clicked => { root.import-game(); } }
+                        VerticalLayout {
+                            alignment: center;
+                            Info {
+                                about: "importing";
+                                text: "For games you already upload with SteamCMD or another tool. Pick your app build script and DepotPipe fills in the App ID, depots and folders.\n\nIt is a text file, usually named app_<your app ID>.vdf, in the ContentBuilder/scripts folder of the Steamworks SDK.\n\nFirst time uploading? You do not need one. Choose New game.";
+                            }
+                        }
+                    }
+                }
+            }
+            if root.tab == 0: Rectangle { width: 1px; background: Theme.panel; }
+
+            if root.tab == 0 && root.current < 0: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Text { text: "Add your first game"; font-size: 18px; font-weight: 600; color: Theme.text; horizontal-alignment: center; }
+                Text { text: "Create one, or import the app_<id>.vdf script you already use."; color: Theme.muted; horizontal-alignment: center; }
+            }
+
+            if root.tab == 0 && root.current >= 0: ScrollView {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 24px;
+                    padding-top: 16px;
+                    spacing: 16px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Field { label: "Game name"; text <=> root.game-name; edited => { root.game-edited(); } }
+                        Field { label: "App ID"; placeholder: "480"; text <=> root.app-id; edited => { root.game-edited(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Field {
+                            label: "Build note";
+                            info: "A label for this build in Steamworks, so you can tell your builds apart later. Players never see it.";
+                            placeholder: "Example: Version 1.2, bug fixes";
+                            text <=> root.description;
+                            edited => { root.game-edited(); }
+                        }
+                        Field {
+                            label: "Beta branch";
+                            info: "Leave this empty for a normal upload. Players get the build when you set it live in Steamworks.\n\nEnter a branch name, such as beta, to give the build to that branch's players right after the upload. The branch must already exist in Steamworks.\n\nSteam does not accept the default branch here.";
+                            placeholder: "Optional";
+                            text <=> root.branch;
+                            edited => { root.game-edited(); }
+                        }
+                    }
+                    Rectangle { height: 0px; }
+                    HorizontalLayout {
+                        Text { text: "Depots"; font-size: 16px; font-weight: 600; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                        Btn { text: "Add depot"; clicked => { root.add-depot(); } }
+                    }
+                    for depot[i] in root.depots: Rectangle {
+                        background: Theme.panel;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: #000000;
+                        clip: true;
+                        VerticalLayout {
+                            Rectangle {
+                                height: 26px;
+                                background: Theme.strip;
+                                Text { x: 16px; text: name-field.text == "" ? "Depot " + (i + 1) : name-field.text; font-size: 13px; font-weight: 600; color: Theme.text; }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #000000; }
+                            }
+                            VerticalLayout {
+                                padding: 16px;
+                                padding-top: 12px;
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    path-field := Field { label: "Build folder"; text: depot.path; edited => { row.save(); } }
+                                    VerticalLayout { alignment: end; Btn { text: "Browse"; clicked => { root.browse-depot(i); } } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        width: 150px;
+                                        name-field := Field { label: "Name"; info: "Your own name for this depot, so you can tell them apart. Only DepotPipe shows it."; placeholder: "Example: Windows"; text: depot.name; edited => { row.save(); } }
+                                    }
+                                    VerticalLayout {
+                                        width: 120px;
+                                        id-field := Field { label: "Depot ID"; placeholder: "481"; text: depot.id; edited => { row.save(); } }
+                                    }
+                                    skip-field := Field {
+                                        label: "Files to skip";
+                                        info: "Files in the build folder that should not be uploaded, separated by commas. * matches any text.";
+                                        placeholder: "Example: *.pdb, *.log, debug/*";
+                                        text: depot.exclusions;
+                                        edited => { row.save(); }
+                                    }
+                                    VerticalLayout { alignment: end; Btn { quiet: true; hint: "Remove depot"; icon: @image-url("icons/trash.svg"); clicked => { root.remove-depot(i); } } }
+                                }
+                            }
+                        }
+                        row := Rectangle {
+                            width: 0; height: 0;
+                            function save() { root.depot-edited(i, name-field.text, id-field.text, path-field.text, skip-field.text); }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        if !root.confirm-delete: Btn { text: "Remove game from list"; clicked => { root.confirm-delete = true; } }
+                        if root.confirm-delete: Text { text: "Your build files stay untouched."; color: Theme.muted; vertical-alignment: center; }
+                        if root.confirm-delete: Btn { text: "Remove"; clicked => { root.confirm-delete = false; root.delete-game(); } }
+                        if root.confirm-delete: Btn { text: "Keep"; clicked => { root.confirm-delete = false; } }
+                    }
+                }
+            }
+
+            if root.tab == 1: ScrollView {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    alignment: start;
+                    Text { text: "SteamCMD"; font-size: 16px; font-weight: 600; color: Theme.text; }
+                    Text {
+                        text: root.steamcmd-ready ? "Installed at " + root.steamcmd-path : "SteamCMD is Valve's upload tool. It is not installed yet.";
+                        color: Theme.muted;
+                        wrap: word-wrap;
+                    }
+                    if root.requirement != "": Text { text: root.requirement; color: Theme.bad; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        if !root.steamcmd-ready && !root.steamcmd-custom: Btn { text: "Install SteamCMD"; primary: true; enabled: !root.busy; clicked => { root.install(); } }
+                        if root.steamcmd-ready: Btn { text: "Update SteamCMD"; enabled: !root.busy; clicked => { root.update-steamcmd(); } }
+                        Btn { text: "Use one I already have"; enabled: !root.busy; clicked => { root.pick-steamcmd(); } }
+                        if root.steamcmd-custom: Btn { text: "Go back to DepotPipe's own"; enabled: !root.busy; clicked => { root.use-managed(); } }
+                        if root.steamcmd-removable && !root.confirm-remove: Btn { text: "Remove SteamCMD"; enabled: !root.busy; clicked => { root.confirm-remove = true; } }
+                    }
+                    if root.steamcmd-removable && root.confirm-remove: HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Text { text: "Delete the SteamCMD that DepotPipe downloaded? Your games and build files stay."; color: Theme.text; vertical-alignment: center; }
+                        Btn { text: "Delete"; enabled: !root.busy; clicked => { root.confirm-remove = false; root.remove-steamcmd(); } }
+                        Btn { quiet: true; text: "Keep"; clicked => { root.confirm-remove = false; } }
+                    }
+                    Rectangle { height: 8px; }
+                    Text { text: "Steam account"; font-size: 16px; font-weight: 600; color: Theme.text; }
+                    HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: 320px;
+                            VerticalLayout { Field { label: "Username"; info: "Valve recommends a separate Steam account that can only upload builds."; text <=> root.username; edited => { root.game-edited(); } } }
+                        }
+                    }
+                    Text { text: "DepotPipe never saves your password. SteamCMD remembers the login and asks again when it expires."; color: Theme.muted; wrap: word-wrap; }
+                    Rectangle { height: 8px; }
+                    Text { text: "DepotPipe"; font-size: 16px; font-weight: 600; color: Theme.text; }
+                    Text { text: "Version " + root.version; color: Theme.muted; }
+                    HorizontalLayout {
+                        alignment: start;
+                        Check { text: "Check for updates on launch"; checked <=> root.auto-update; toggled(on) => { root.set-auto-update(on); } }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Btn { text: "Check for updates"; enabled: !root.busy; clicked => { root.check-update(); } }
+                        if root.menu-supported: Btn { text: root.menu-entry ? "Remove from app menu" : "Add to app menu"; clicked => { root.toggle-menu-entry(); } }
+                    }
+                }
+            }
+        }
+
+        // Status and actions
+        Rectangle {
+            private property <bool> needed: root.busy || root.status != "" || root.log.length > 0 || (root.tab == 0 && root.current >= 0);
+            visible: self.needed;
+            background: Theme.panel;
+            height: self.needed ? 58px : 0px;
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                spacing: 8px;
+                Text {
+                    text: root.prompt != "" ? root.prompt : root.status;
+                    color: root.prompt != "" ? Theme.good : Theme.level-color(root.status-level, Theme.text);
+                    font-weight: root.prompt != "" || root.status-level == 4 ? 600 : 400;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    font-size: 13px;
+                    horizontal-stretch: 1;
+                }
+                answer-box := Rectangle {
+                    visible: root.prompt != "";
+                    width: root.prompt != "" ? 240px : 0px;
+                    VerticalLayout {
+                        answer-field := Field {
+                            placeholder: root.prompt-secret ? "Password" : "Code";
+                            secret: root.prompt-secret;
+                            accepted => { root.answer(self.text); self.text = ""; }
+                        }
+                    }
+                }
+                if root.prompt != "": Btn { text: "Continue"; primary: true; clicked => { root.answer(answer-field.text); answer-field.text = ""; } }
+                if root.log.length > 0: Btn { quiet: true; text: root.log-hidden ? "Show log" : "Hide log"; clicked => { root.log-hidden = !root.log-hidden; root.scroll-log(); } }
+                if root.busy: Btn { text: "Cancel"; clicked => { root.cancel(); } }
+                if !root.busy && root.build-link != "": Btn { text: "Open builds page"; clicked => { root.open-link("builds"); } }
+                if !root.busy && root.tab == 0 && root.current >= 0: Btn { text: "Test without uploading"; clicked => { root.upload(true); } }
+                if !root.busy && root.tab == 0 && root.current >= 0: Btn { text: "Upload to Steam"; primary: true; clicked => { root.upload(false); } }
+            }
+        }
+
+        // Log, hidden until there is something to read
+        Rectangle {
+            height: root.log-open ? 176px : 0px;
+            visible: self.height > 0;
+            clip: true;
+            animate height { duration: 180ms; easing: ease-out; }
+            // Keeps the newest line in view while the panel opens.
+            changed height => { root.scroll-log(); }
+            background: Theme.field;
+            // Not a ListView: that one corrects its scroll position only when it is
+            // drawn, so following new lines failed while the window was covered.
+            log-view := ScrollView {
+                x: 16px;
+                y: 8px;
+                width: parent.width - 20px;
+                height: max(0px, parent.height - 16px);
+                private property <int> first: max(0, floor(-self.content-y / root.log-row));
+                content-height: root.log.length * root.log-row;
+                content-width: max(self.visible-width, root.log-columns * 7.5px);
+                // Only the rows in view exist, so a long log stays fast.
+                for i in min(12, root.log.length - log-view.first): Rectangle {
+                    private property <LogItem> item: root.log[log-view.first + i];
+                    y: (log-view.first + i) * root.log-row;
+                    width: log-view.content-width;
+                    height: root.log-row;
+                    // Lines that wait for the user stand out from ordinary green ones.
+                    background: item.level == 4 ? Theme.good.with-alpha(18%) : transparent;
+                    Text {
+                        x: 0px;
+                        height: 100%;
+                        text: item.text;
+                        font-size: 12px;
+                        font-family: "monospace";
+                        font-weight: item.level == 4 ? 700 : 400;
+                        color: Theme.level-color(item.level, Theme.muted);
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            clip-source := TextInput { visible: false; width: 0; height: 0; text: root.log-text; single-line: false; }
+            if root.log-open: Btn {
+                width: self.min-width;
+                x: parent.width - self.width - 20px;
+                y: 8px;
+                text: "Copy log";
+                clicked => { clip-source.select-all(); clip-source.copy(); }
+            }
+        }
+    }
+
+    // Without a system frame, a thin edge separates the window from what is behind it.
+    Rectangle { border-width: 1px; border-color: #000000; }
+
+    // Info box
+    if Tip.text != "": Rectangle {
+        width: 340px;
+        height: tip-layout.preferred-height;
+        x: clamp(Tip.x - 12px, 12px, root.width - self.width - 12px);
+        y: Tip.y + 24px + self.height > root.height - 12px ? Tip.y - self.height - 6px : Tip.y + 24px;
+        background: Theme.hover;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000080;
+        tip-layout := VerticalLayout {
+            width: 100%;
+            padding: 12px;
+            Text { text: Tip.text; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+        }
+    }
+}

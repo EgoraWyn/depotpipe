@@ -1,0 +1,43 @@
+[package]
+name = "depotpipe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Upload your game builds to Steam. Desktop GUI for SteamCMD on Linux, Windows and macOS."
+license = "GPL-3.0-only"
+authors = ["Egora"]
+readme = "README.md"
+keywords = ["steam", "steampipe", "steamcmd", "gamedev", "depot"]
+build = "build.rs"
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+flate2 = "1"
+open = "5"
+portable-pty = "0.9"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+slint = "1.19"
+tar = "0.4"
+ureq = "3"
+zip = { version = "8", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+strip = true

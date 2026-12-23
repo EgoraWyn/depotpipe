@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DepotPipe
+Comment=Upload your game builds to Steam
+Exec=depotpipe
+Icon=depotpipe
+Terminal=false
+Categories=Development;
+StartupWMClass=depotpipe
