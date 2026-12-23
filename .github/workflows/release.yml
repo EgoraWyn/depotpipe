@@ -31,6 +31,9 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           cargo build --release --locked
+          if grep -qa 'VCRUNTIME140' target/release/depotpipe.exe; then
+            echo "::error::DepotPipe.exe needs the Visual C++ Redistributable"; exit 1
+          fi
           mkdir dist && cp target/release/depotpipe.exe DepotPipe.exe
           7z a dist/DepotPipe-windows-x86_64.zip DepotPipe.exe LICENSE README.md
       - if: runner.os == 'macOS'
