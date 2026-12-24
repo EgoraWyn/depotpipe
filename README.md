@@ -2,6 +2,10 @@
 
 Upload your game builds to Steam. Free and open source, for Linux, Windows and macOS.
 
+[![Watch the DepotPipe trailer (1 minute, with sound)](docs/trailer.jpg)](docs/trailer.mp4)
+
+**[Watch the trailer](docs/trailer.mp4)** (1 minute). Music: "Another August" by [The Cynic Project](https://opengameart.org/content/another-august).
+
 ![DepotPipe with a game that has a Windows and a Linux depot](docs/screenshot.png)
 
 **Made by Egora. If DepotPipe saves you time, take a look at my game: [Limbival on Steam](https://store.steampowered.com/app/2780750/Limbival/).**
