@@ -31,11 +31,11 @@ jobs:
       - if: runner.os == 'Windows'
         run: |
           cargo build --release --locked
-          if grep -qa 'VCRUNTIME140' target/release/depotpipe.exe; then
-            echo "::error::DepotPipe.exe needs the Visual C++ Redistributable"; exit 1
+          if grep -qa 'VCRUNTIME140' target/release/depotpipe.exe target/release/depotpipe-cli.exe; then
+            echo "::error::The Windows programs need the Visual C++ Redistributable"; exit 1
           fi
-          mkdir dist && cp target/release/depotpipe.exe DepotPipe.exe
-          7z a dist/DepotPipe-windows-x86_64.zip DepotPipe.exe LICENSE README.md
+          mkdir dist && cp target/release/depotpipe.exe DepotPipe.exe && cp target/release/depotpipe-cli.exe .
+          7z a dist/DepotPipe-windows-x86_64.zip DepotPipe.exe depotpipe-cli.exe LICENSE README.md
       - if: runner.os == 'macOS'
         run: |
           rustup target add aarch64-apple-darwin x86_64-apple-darwin

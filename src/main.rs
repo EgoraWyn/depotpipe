@@ -1,13 +1,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod cli;
 mod config;
 #[cfg(target_os = "linux")]
 mod desktop;
+mod job;
 mod steamcmd;
 mod update;
 mod vdf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use config::{Config, Depot, Game};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -40,6 +42,8 @@ struct App {
     log: Rc<VecModel<LogItem>>,
     tx: Sender<Event>,
     run: Option<Run>,
+    /// Held while SteamCMD is in use, so the command line waits its turn.
+    lock: Option<std::fs::File>,
     installing: bool,
     /// Kept for the whole run, because the user may switch games during an upload.
     uploading: Game,
@@ -86,11 +90,11 @@ impl App {
     }
 
     fn managed_exe(&self) -> PathBuf {
-        self.data_dir.join("steamcmd").join(steamcmd::EXE_NAME)
+        job::managed_exe(&self.data_dir)
     }
 
     fn exe(&self) -> PathBuf {
-        self.config.steamcmd.clone().unwrap_or_else(|| self.managed_exe())
+        job::exe(&self.config, &self.data_dir)
     }
 
     fn show_steamcmd(&self) {
@@ -160,13 +164,28 @@ impl App {
         }
     }
 
+    /// Reserves SteamCMD. Explains why when it is taken.
+    fn claim(&mut self) -> bool {
+        if self.lock.is_none() {
+            match job::lock(&self.data_dir) {
+                Ok(lock) => self.lock = Some(lock),
+                Err(e) => self.fail(&format!("{e:#}")),
+            }
+        }
+        self.lock.is_some()
+    }
+
     fn start(&mut self, args: &[String], is_build: bool, status: &str) {
+        if !self.claim() {
+            return;
+        }
         self.set_busy(true);
         self.status(Level::Info, status);
         self.add_log(Level::Info, status);
         match Run::start(&self.exe(), args, is_build, self.tx.clone()) {
             Ok(run) => self.run = Some(run),
             Err(e) => {
+                self.lock = None;
                 self.set_busy(false);
                 self.fail(&format!("{e:#}"));
             }
@@ -237,46 +256,30 @@ impl App {
         let Some(game) = self.game().map(|g| g.clone()) else { return };
         self.ui().set_build_link("".into());
         let mut problems = game.problems();
-        let mut setup_problem = true;
-        if !self.exe().is_file() {
-            problems.insert(0, "Install SteamCMD first.".into());
-        } else if self.config.username.trim().is_empty() {
-            problems.insert(0, "Enter your Steam username first.".into());
-        } else {
-            setup_problem = false;
-        }
+        let setup_problem = job::setup_problem(&self.config, &self.data_dir);
+        problems.splice(0..0, setup_problem.map(String::from));
         if !problems.is_empty() {
             problems.iter().for_each(|p| self.add_log(Level::Bad, p));
             let more = if problems.len() > 1 { format!(" ({} more in the log)", problems.len() - 1) } else { String::new() };
             self.status(Level::Bad, format!("{}{more}", problems[0]));
-            if setup_problem {
+            if setup_problem.is_some() {
                 self.ui().set_tab(1);
             }
             return;
         }
-        let script = match self.write_script(&game, preview) {
-            Ok(path) => path,
-            Err(e) => return self.fail(&format!("Could not write the build script: {e:#}")),
+        if !self.claim() {
+            return;
+        }
+        let args = match job::prepare(&self.config, &self.data_dir, &game, preview) {
+            Ok(args) => args,
+            Err(e) => {
+                self.lock = None;
+                return self.fail(&format!("{e:#}"));
+            }
         };
         self.uploading = game.clone();
-        let args = [
-            "+login".into(),
-            self.config.username.trim().to_string(),
-            "+run_app_build".into(),
-            script.to_string_lossy().into_owned(),
-            "+quit".into(),
-        ];
         let verb = if preview { "Testing" } else { "Uploading" };
         self.start(&args, true, &format!("{verb} {}", game.name));
-    }
-
-    fn write_script(&self, game: &Game, preview: bool) -> Result<PathBuf> {
-        let dir = self.data_dir.join("builds").join(game.app_id.trim());
-        let output = dir.join("output");
-        std::fs::create_dir_all(&output)?;
-        let script = dir.join("app_build.vdf");
-        std::fs::write(&script, vdf::build_script(game, &output, preview))?;
-        Ok(script)
     }
 
     fn handle(&mut self, event: Event) {
@@ -310,6 +313,7 @@ impl App {
                 match result {
                     Ok(_) => self.update_steamcmd(),
                     Err(e) => {
+                        self.lock = None;
                         self.set_busy(false);
                         self.fail(&e);
                     }
@@ -317,6 +321,7 @@ impl App {
             }
             Event::Finished(outcome) => {
                 self.run = None;
+                self.lock = None;
                 self.set_busy(false);
                 match outcome {
                     Outcome::Done => self.status(Level::Good, "SteamCMD is ready and up to date"),
@@ -324,7 +329,7 @@ impl App {
                     Outcome::Cancelled => self.status(Level::Info, "Cancelled"),
                     Outcome::Failed(why) => self.fail(&why),
                     Outcome::Uploaded { build_id } => {
-                        self.builds_url = format!("https://partner.steamgames.com/apps/builds/{}", self.uploading.app_id.trim());
+                        self.builds_url = job::builds_url(&self.uploading);
                         ui.set_build_link(self.builds_url.as_str().into());
                         self.status(Level::Good, format!("Uploaded. Build ID {build_id}"));
                     }
@@ -446,7 +451,7 @@ fn connect(ui: &AppWindow, app: &Shared) {
     });
     on!(on_upload, |a, preview| a.upload(preview));
     on!(on_update_steamcmd, |a| a.update_steamcmd());
-    on!(on_install, |a| {
+    on!(on_install, |a| if a.claim() {
         a.installing = true;
         a.set_busy(true);
         a.status(Level::Info, "Installing SteamCMD");
@@ -457,11 +462,12 @@ fn connect(ui: &AppWindow, app: &Shared) {
         a.dirty = true;
         a.show_steamcmd()
     });
-    on!(on_remove_steamcmd, |a| if a.run.is_none() && !a.installing {
+    on!(on_remove_steamcmd, |a| if a.run.is_none() && !a.installing && a.claim() {
         match steamcmd::remove(&a.data_dir.join("steamcmd")) {
             Ok(()) => a.status(Level::Good, "SteamCMD was removed"),
             Err(e) => a.fail(&format!("{e:#}")),
         }
+        a.lock = None;
         a.show_steamcmd()
     });
     on!(on_cancel, |a| if let Some(run) = &a.run {
@@ -565,9 +571,14 @@ fn connect(ui: &AppWindow, app: &Shared) {
 }
 
 fn main() -> Result<()> {
-    let config_dir = dirs::config_dir().context("No config folder found")?.join("depotpipe");
-    let data_dir = dirs::data_local_dir().context("No data folder found")?.join("depotpipe");
-    let config_file = config_dir.join("config.json");
+    // Older versions of macOS add -psn_ when an app is opened from Finder.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).filter(|a| !a.starts_with("-psn_")).collect();
+    if !args.is_empty() {
+        std::process::exit(cli::run(&args));
+    }
+
+    let data_dir = job::data_dir()?;
+    let config_file = job::config_file()?;
     let loaded = Config::load(&config_file);
 
     let ui = AppWindow::new()?;
@@ -590,6 +601,7 @@ fn main() -> Result<()> {
         log: Rc::default(),
         tx,
         run: None,
+        lock: None,
         installing: false,
         uploading: Game::default(),
         update: None,

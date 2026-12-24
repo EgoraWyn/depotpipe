@@ -43,8 +43,38 @@ Make the AppImage executable and start it. **Settings > Add to app menu** create
 - Checks IDs and folders before it starts, and can run a test build that uploads nothing.
 - Shows SteamCMD's output live, highlights errors, and tells you when Steam needs you to confirm a login.
 - Skips files you do not want to ship, such as `*.pdb`.
+- Works from a terminal too, for scripts and AI agents such as Claude Code.
 
 It is a native app written in Rust with [Slint](https://slint.dev). There is no Electron and no tracking.
+
+## Terminal, scripts and AI agents
+
+From version 0.2.0, DepotPipe also has commands. They use the games you set up in the window, and they need no display.
+
+```
+depotpipe list                    # your games and depots
+depotpipe check "My Game"         # check the IDs and build folders
+depotpipe test "My Game"          # run the whole build, upload nothing
+depotpipe upload "My Game" --yes --note "Version 1.2"
+depotpipe install                 # install or update SteamCMD
+```
+
+Instead of `depotpipe`, write the path to your copy:
+
+| System | Program |
+|---|---|
+| Linux | `./DepotPipe-linux-x86_64.AppImage` |
+| Windows | `depotpipe-cli.exe`, in the same folder as `DepotPipe.exe` |
+| macOS | `/Applications/DepotPipe.app/Contents/MacOS/depotpipe` |
+
+- **Log in once first.** Run **Test without uploading** in the window. The commands use the login that SteamCMD remembers. They never ask for your password, and stop with exit code 4 if Steam wants it again.
+- **Nothing is uploaded without `--yes`.**
+- **A build goes live nowhere** unless you add `--branch <name>`, even if you saved a branch in the window.
+- **For scripts,** `--json` prints one JSON object with `ok`, `result` and `message`, and the build ID after an upload. The exit codes are in `depotpipe --help`.
+
+To let an AI agent use it, put something like this in your project's `CLAUDE.md` or `AGENTS.md`:
+
+> To upload a build, use `<path to depotpipe>`. Read its `--help` first. Always run `test` before `upload`, and ask me before you use `--yes`.
 
 ## Updates
 

@@ -1,6 +1,6 @@
 [package]
 name = "depotpipe"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Upload your game builds to Steam. Desktop GUI for SteamCMD on Linux, Windows and macOS."
@@ -9,6 +9,7 @@ authors = ["Egora"]
 readme = "README.md"
 keywords = ["steam", "steampipe", "steamcmd", "gamedev", "depot"]
 build = "build.rs"
+default-run = "depotpipe"
 
 [dependencies]
 anyhow = "1"

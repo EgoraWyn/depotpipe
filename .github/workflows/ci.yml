@@ -15,14 +15,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev libxkbcommon-dev libwayland-dev lib32gcc-s1
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Run the commands with the real SteamCMD
+        shell: bash
+        run: .github/smoke.sh target/release/depotpipe${{ runner.os == 'Windows' && '-cli.exe' || '' }}
+        timeout-minutes: 10
       - uses: actions/upload-artifact@v4
         with:
           name: depotpipe-${{ runner.os }}
           path: |
             target/release/depotpipe
             target/release/depotpipe.exe
+            target/release/depotpipe-cli.exe
           if-no-files-found: error
