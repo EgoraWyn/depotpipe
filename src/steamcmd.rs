@@ -404,6 +404,9 @@ impl Run {
             let _ = std::process::Command::new("taskkill")
                 .args(["/T", "/F", "/PID", &pid.to_string()])
                 .creation_flags(CREATE_NO_WINDOW)
+                // Its messages would end up in the middle of our own output.
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn();
         }
     }

@@ -31,4 +31,5 @@ expect 0 install
 expect 0 check "şah mat"
 expect 2 upload 480
 expect 4 test 480 --json
-grep -q '"result": "login_needed"' out.txt
+# The whole output must be one JSON object, with nothing before or after it.
+jq -es 'length == 1 and .[0].result == "login_needed"' out.txt
