@@ -10,8 +10,6 @@ https://github.com/user-attachments/assets/3c460b5c-b7d2-4042-8296-353554ee9882
 
 **[Watch the trailer on YouTube](https://youtu.be/IoRHW54jPcM)** (1 minute). Music: "Another August" by [The Cynic Project](https://opengameart.org/content/another-august).
 
-![DepotPipe with a game that has a Windows and a Linux depot](docs/screenshot.png)
-
 **Made by Egora. If DepotPipe saves you time, take a look at my game: [Limbival on Steam](https://store.steampowered.com/app/2780750/Limbival/).**
 
 ## Download
