@@ -2,7 +2,11 @@
 
 Upload your game builds to Steam. Free and open source, for Linux, Windows and macOS.
 
-[![Watch the DepotPipe trailer (1 minute, with sound)](docs/trailer.jpg)](https://youtu.be/IoRHW54jPcM)
+
+
+https://github.com/user-attachments/assets/3c460b5c-b7d2-4042-8296-353554ee9882
+
+
 
 **[Watch the trailer on YouTube](https://youtu.be/IoRHW54jPcM)** (1 minute). Music: "Another August" by [The Cynic Project](https://opengameart.org/content/another-august).
 
