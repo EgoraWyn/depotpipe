@@ -4,7 +4,7 @@ Upload your game builds to Steam. Free and open source, for Linux, Windows and m
 
 
 
-https://github.com/user-attachments/assets/3c460b5c-b7d2-4042-8296-353554ee9882
+https://github.com/user-attachments/assets/c9d33685-b71e-472f-b474-02e725b67847
 
 
 
